@@ -4,7 +4,6 @@ from __future__ import annotations
 import ctypes as C
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import zipfile
 
@@ -14,9 +13,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 INK = Path(r"C:\Program Files\Inkscape\bin")
-NAME = "inkerin-sudet-gray-cap-55mm"
+NAME = "inkerin-sudet-gray-cap-55mm-no-background"
 PRODUCTION = ROOT / "public/assets/production"
-OUT = PRODUCTION / "gray-cap-55mm"
+OUT = PRODUCTION / "gray-cap-55mm-no-background"
 SOURCE = ROOT / "tools/source/inkerin-sudet-gray-cap-reference.png"
 HEIGHT_MM = 55
 
@@ -104,8 +103,12 @@ def source_layers():
     x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
     width, height = int(x1 - x0), int(y1 - y0)
     # Trace the tonal boundaries at source resolution, with no geometry edits.
+    # The gray cap is exposed in all background/negative-space regions.
+    # Retain the enclosed nose as a graphite detail rather than a black field.
+    nose = np.zeros_like(silhouette)
+    nose[820:886, 580:676] = silhouette[820:886, 580:676] & (gray[820:886, 580:676] < 43)
     layers = [
-        ("shield-black", "#070707", silhouette),
+        ("nose-graphite", "#4B4B4D", nose),
         ("dark-graphite", "#4B4B4D", silhouette & (gray >= 43)),
         ("mid-graphite", "#737175", silhouette & (gray >= 94)),
         ("silver-graphite", "#ADADAF", silhouette & (gray >= 140)),
@@ -114,6 +117,7 @@ def source_layers():
 
 
 def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
     with os.add_dll_directory(str(INK)):
         lib = C.CDLL(str(INK / "libpotrace-0.dll"))
         lib.potrace_param_default.restype = C.c_void_p
@@ -126,18 +130,18 @@ def main() -> None:
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{width * HEIGHT_MM / height:.5f}mm" '
             f'height="{HEIGHT_MM}mm" viewBox="0 0 {width} {height}">',
             "<title>INKERIN SUDET — 55 mm for gray cap</title>",
-            "<desc>Four-color vector traced from the supplied flat artwork. Nearly black areas use black thread.</desc>",
+            "<desc>Three graphite thread colors. All background areas are unstitched gray cap fabric. No black backing or filled shield.</desc>",
         ]
         for name, color, mask in layers:
             svg.append(f'  <path id="{name}" fill="{color}" fill-rule="evenodd" d="{trace(mask, lib)}"/>')
         svg.append("</svg>")
     paths = {ext: OUT / f"{NAME}.{ext}" for ext in ("svg", "eps", "png")}
     paths["svg"].write_text("\n".join(svg) + "\n", encoding="utf-8")
-    shutil.copyfile(SOURCE, paths["png"])
-    subprocess.run(
-        [str(INK / "inkscape.com"), str(paths["svg"]), f"--export-filename={paths['eps']}", "--export-area-page"],
-        check=True,
-    )
+    for extension, options in (("eps", ["--export-area-page"]), ("png", ["--export-dpi=600", "--export-background-opacity=0"])):
+        subprocess.run(
+            [str(INK / "inkscape.com"), str(paths["svg"]), f"--export-filename={paths[extension]}", *options],
+            check=True,
+        )
     eps = paths["eps"]
     eps.write_bytes(b"\n".join(line.rstrip() for line in eps.read_bytes().split(b"\n")))
     with zipfile.ZipFile(PRODUCTION / f"{NAME}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
